@@ -7,7 +7,7 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 | Parte | Estado |
 |---|---|
 | Servidor y túnel en VM Ubuntu (KVM), con `docker run` | **Probado en producción** (jugadores conectados) |
-| `install.sh` y `scripts/instalar-linux.sh` | Sintaxis validada. **Pendiente de prueba en un equipo limpio** |
+| `install.sh` y `scripts/instalar-linux.sh` | Probado en una VM Ubuntu 26.04 limpia (con clave de prueba). **Falta probar con una clave real de Playit** |
 | Instalador `.exe` de Windows (Inno Setup + GitHub Actions) | Preparado. **No compilado todavía** |
 | `scripts/instalar-windows.ps1` | **No validado** |
 | `scripts/backup.sh` | Sintaxis validada. Pendiente de prueba |
@@ -26,7 +26,7 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 bash <(curl -fsSL https://raw.githubusercontent.com/YONETRO/servidor-minecraft-kvm-docker/main/install.sh)
 ```
 
-Descarga el proyecto en `~/servidor-minecraft` y ejecuta el instalador. Si Docker no está, lo instala y pide volver a entrar en la sesión; después vuelve a ejecutar el mismo comando. Cuando pida la clave, pégala (no se muestra).
+Descarga el proyecto en `~/servidor-minecraft` y ejecuta el instalador. Si Docker no está, lo instala y continúa en la misma ejecución, sin pedir cerrar sesión. Cuando pida la clave, pégala (no se muestra). Si Playit rechaza la clave, cópiala de nuevo y ejecuta `bash scripts/instalar-linux.sh --clave`.
 
 En sistemas inmutables (Bazzite, Silverblue) el instalador no puede instalar Docker: usa un contenedor distrobox o una VM Ubuntu.
 
