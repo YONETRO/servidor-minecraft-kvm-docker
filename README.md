@@ -1,99 +1,111 @@
-# Servidor de Minecraft Java en casa (KVM + Docker + Playit.gg)
+# Servidor de Minecraft Java en casa (Docker + Playit.gg)
 
-Servidor de Minecraft Java accesible desde internet sin abrir puertos en el router. Corre en una VM de Ubuntu Server sobre KVM, con Docker y un túnel de Playit.gg.
+Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el router**. El tráfico entra por un túnel de Playit.gg hacia un contenedor de Minecraft en tu equipo.
 
-## Arquitectura
+## Estado de validación
 
-| Capa | Componente | Función |
-|---|---|---|
-| Host | Bazzite (Fedora atomic) con KVM/libvirt | Hipervisor en sesión de usuario |
-| VM | Ubuntu Server 26.04.1, 4 GB RAM, 2 CPU | Sistema operativo del servidor |
-| Contenedor | `itzg/minecraft-server` (Fabric 26.1.2, loader 0.20.1) | Servidor de Minecraft, 2 GB de heap |
-| Contenedor | `ghcr.io/playit-cloud/playit-agent:1.0` | Túnel que publica el puerto 25565 |
-| Automatización | `tarea.sh` + llave SSH restringida | Estado, jugadores y respaldo |
+| Parte | Estado |
+|---|---|
+| Servidor y túnel en VM Ubuntu (KVM), con `docker run` | **Probado en producción** (jugadores conectados) |
+| `docker-compose.yml` + `scripts/instalar-linux.sh` | Sintaxis validada. **Pendiente de prueba completa en un equipo nuevo** |
+| `scripts/instalar-windows.ps1` (Docker Desktop) | **No validado** |
+| `scripts/backup.sh` | Sintaxis validada. Pendiente de prueba |
+| `tarea.sh` (acceso restringido por SSH) | **Probado** |
 
-## Puesta en marcha
+## Requisitos
 
-1. Crear la VM de Ubuntu Server y habilitar SSH.
-2. Instalar Docker: `sudo apt install -y docker.io docker-compose-v2`.
-3. Levantar Minecraft:
+- **Linux:** Ubuntu/Debian/Fedora con `curl`. El script instala Docker.
+- **Windows:** Docker Desktop con WSL2.
+- Cuenta gratuita en [playit.gg](https://playit.gg).
+- Mínimo recomendado: 4 GB de RAM libres y un disco SSD.
+
+## Instalación en Linux
 
 ```bash
-sudo docker run -d --name minecraft -e EULA=TRUE -e TYPE=FABRIC -e VERSION=26.1.2 \
-  -e FABRIC_LOADER_VERSION=0.20.1 -e MEMORY=2G -e VIEW_DISTANCE=6 -e SIMULATION_DISTANCE=4 \
-  -e MAX_PLAYERS=5 -e ONLINE_MODE=FALSE -p 25565:25565 -v ~/minecraft/data:/data \
-  --restart unless-stopped itzg/minecraft-server
+git clone https://github.com/YONETRO/servidor-minecraft-kvm-docker.git
+cd servidor-minecraft-kvm-docker
+bash scripts/instalar-linux.sh
 ```
 
-4. Crear el agente de Playit en Playit.gg (Agents → Add Agent → Docker) y lanzar el contenedor con su clave (ver "Rotación de la clave").
-5. Crear el túnel en Playit: Tunnels → Create tunnel, tipo **Minecraft Java**, destino `127.0.0.1` puerto `25565`.
+1. Si Docker no está instalado, el script lo instala y pide cerrar sesión. Vuelve a entrar y ejecuta el script otra vez.
+2. Cuando pida la clave, pega la **secret key** del agente de Playit (ver "Crear el agente") y pulsa Enter. No se muestra.
+3. El script crea `.env`, las carpetas `data/` y `backups/`, y levanta los contenedores.
+
+## Instalación en Windows (no validada)
+
+```powershell
+git clone https://github.com/YONETRO/servidor-minecraft-kvm-docker.git
+cd servidor-minecraft-kvm-docker
+.\scripts\instalar-windows.ps1
+```
+
+Si el script pide la clave, abre `.env` con `notepad .env`, pega la clave en `PLAYIT_SECRET=` y vuelve a ejecutar el script.
+
+## Crear el agente y el túnel en Playit
+
+1. Entra a [playit.gg](https://playit.gg) → **Agents → Add Agent → Docker**. Copia la **secret key**.
+2. Después del arranque, ve a **Tunnels → Create tunnel**:
+   - Tipo: **Minecraft Java**.
+   - Destino local: **`minecraft:25565`** con la instalación de compose (contenedores en la misma red). Si usas la configuración antigua de VM con `--net=host`, el destino es `127.0.0.1:25565`.
+3. Playit te dará una dirección pública del tipo `algo.tun.ply.gg`. Esa es la que pasas a tus amigos.
+
+## Configuración
+
+Todo se cambia en `.env` (ver `.env.example`):
+
+| Variable | Por defecto | Descripción |
+|---|---|---|
+| `MC_VERSION` | `26.1.2` | Versión de Minecraft. Debe coincidir con la del cliente. |
+| `MC_LOADER` | `0.20.1` | Versión del loader de Fabric. |
+| `MC_MEMORY` | `2G` | Memoria del servidor. |
+| `MC_MAX_PLAYERS` | `5` | Máximo de jugadores. |
+| `MC_ONLINE_MODE` | `TRUE` | `FALSE` permite cuentas sin licencia. Úsalo solo con lista blanca. |
+| `MC_ENFORCE_WHITELIST` / `MC_WHITELIST` | `FALSE` / vacío | Lista blanca de nombres separados por coma. |
+
+Después de cambiar `.env`, aplica los cambios con `docker compose up -d`.
 
 ## Operación diaria
 
-- Estado de contenedores: `sudo docker ps`.
-- Jugadores conectados: `sudo docker exec minecraft rcon-cli list`.
-- Logs: `sudo docker logs --tail 50 minecraft`.
-- Ver si el túnel está conectado: `sudo docker logs --tail 5 playit` (debe mostrar `playit connected` y `tunnel_count=1`).
-- Reiniciar el servidor: `sudo docker restart minecraft`.
+| Acción | Comando |
+|---|---|
+| Estado | `docker compose ps` |
+| Jugadores conectados | `docker compose exec minecraft rcon-cli list` |
+| Logs del servidor | `docker compose logs --tail 50 minecraft` |
+| Estado del túnel | `docker compose logs --tail 5 playit` (debe mostrar `playit connected` y `tunnel_count=1`) |
+| Respaldo manual | `bash scripts/backup.sh` (Linux) |
+| Detener | `docker compose down` (no borra `data/`) |
 
-Los dos contenedores usan `--restart unless-stopped` y Docker arranca con el sistema, así que vuelven solos después de un reinicio de la VM. Si la VM está apagada, el servidor también lo está: arráncala desde el host con `virsh -c qemu:///session start srv-ubuntu-01`.
+## Respaldo
 
-## Respaldo automático
-
-El script `tarea.sh` realiza el respaldo:
-
-1. Pausa los guardados (`save-off`) y fuerza una escritura (`save-all flush`).
-2. Crea `~/backups/mundo-AAAA-MM-DD-HHMM.tar.gz` con la carpeta `~/minecraft/data`.
-3. Reactiva los guardados (`save-on`).
-4. Borra respaldos de más de 7 días.
-
-Se programa con cron, a las 4:00 a. m:
+`scripts/backup.sh` pausa los guardados, copia `data/` sin librerías ni logs, reactiva los guardados y conserva 7 días. Para automatizarlo en Linux, agrega en `crontab -e`:
 
 ```
-0 4 * * * SSH_ORIGINAL_COMMAND=respaldo /home/yonetro/minecraft/tarea.sh >> /home/yonetro/backups/backup.log 2>&1
+0 4 * * * /ruta/al/proyecto/scripts/backup.sh >> /ruta/al/proyecto/backups/backup.log 2>&1
 ```
 
-## Acceso restringido para automatización
+## Acceso restringido por SSH (opcional)
 
-Existe una llave SSH dedicada que solo puede ejecutar `tarea.sh`. En `~/.ssh/authorized_keys` tiene estas restricciones:
+`tarea.sh` permite que una llave SSH dedicada ejecute solo tres acciones: `estado`, `jugadores` y `respaldo`. En `~/.ssh/authorized_keys` se restringe con:
 
 ```
-command="/home/yonetro/minecraft/tarea.sh",no-pty,no-port-forwarding,no-X11-forwarding,no-agent-forwarding
+command="/ruta/al/proyecto/tarea.sh",no-pty,no-port-forwarding,no-X11-forwarding,no-agent-forwarding <llave>
 ```
 
-`tarea.sh` acepta únicamente `estado`, `jugadores` y `respaldo`. Cualquier otro comando se rechaza con `Comando no permitido`.
-
-Nota de seguridad: el usuario de la VM pertenece al grupo `docker`, que equivale a root. La seguridad depende de que la llave solo ejecute ese script, así que la llave privada debe quedarse en el equipo que la usa.
-
-## Rotación de la clave de Playit
-
-La clave de un agente da acceso a sus túneles. Si se expone, se debe rotar:
-
-1. En Playit, borrar los agentes viejos (esto también borra sus túneles).
-2. Crear un agente nuevo (Agents → Add Agent → Docker) y copiar su clave. No pegarla en ningún chat, documento ni repositorio.
-3. En la VM, reemplazar el contenedor pidiendo la clave en silencio:
-
-```bash
-sudo docker rm -f playit; read -s -p "Pega la secret key: " K; echo; K=$(echo "$K" | sed 's/.*SECRET_KEY=//; s/ .*//; s/[[:space:]]//g'); sudo docker run -d --name playit --restart unless-stopped --net=host -e SECRET_KEY="$K" ghcr.io/playit-cloud/playit-agent:1.0; unset K
-```
-
-4. Verificar con `sudo docker logs --tail 5 playit`.
-5. Crear el túnel nuevo en Playit y compartir la dirección pública nueva con los jugadores.
+Cualquier otro comando se rechaza. El usuario que ejecuta `tarea.sh` no debe estar en el grupo `docker` sin control, porque ese grupo equivale a root.
 
 ## Solución de problemas
 
 | Síntoma | Causa | Solución |
 |---|---|---|
-| `MalformedSecret` o `Invalid secret` en playit | La clave se copió mal o está vacía | Copiar de nuevo la clave y repetir el bloque de rotación |
-| `Cliente no compatible, usa 1.21.1` | La versión del cliente no coincide con el servidor | Usar la instalación Fabric 26.1.2 con loader 0.20.1 |
-| `Error al iniciar sesión: Sesión no válida` | Cuenta sin licencia en modo online | Usar `ONLINE_MODE=FALSE` con whitelist |
-| `No estás en la lista blanca` | El nombre distingue mayúsculas en modo sin verificación | Quitar y volver a agregar el nombre exacto con `rcon-cli whitelist` |
-| `Can't keep up` y `Watchdog` | Disco lento o poca RAM | Reducir distancia de render y jugadores; mover la VM a un disco SSD |
-| `docker: orden no encontrada` en el host | Docker vive dentro de la VM | Ejecutar los comandos dentro de la VM |
-| `Server empty for 60 seconds, pausing` | No hay jugadores conectados | Es normal; se reanuda al entrar un jugador |
+| `Invalid secret` o `MalformedSecret` en playit | Clave copiada mal o vacía | Vuelve a copiarla y edita `PLAYIT_SECRET` en `.env` |
+| `Cliente no compatible, usa 1.21.1` | Versión del cliente distinta | Usa la misma versión que `MC_VERSION` |
+| `Sesión no válida` | Cuenta sin licencia en modo online | `MC_ONLINE_MODE=FALSE` y lista blanca |
+| No estás en la lista blanca | Mayúsculas distintas en modo sin verificación | Escribe el nombre exacto con `rcon-cli whitelist add` |
+| `Can't keep up` y `Watchdog` | Disco lento o poca RAM | Reduce `MC_VIEW_DISTANCE` y `MC_MAX_PLAYERS`; usa un SSD |
+| `docker: orden no encontrada` | Docker no está instalado o no estás en el grupo | Ejecuta el instalador de Linux |
 
-## Pendientes
+## Seguridad
 
-- Mover el disco de la VM al SSD NVMe para reducir los avisos de sobrecarga.
-- Respaldar solo `world`, la configuración y la whitelist, para reducir el tamaño de cada copia (hoy incluye librerías).
-- Migrar a una cuenta oficial de Minecraft para volver al modo online y quitar la whitelist por UUID.
+- `.env` tiene la clave de Playit y **nunca** debe subirse a git (ya está en `.gitignore`).
+- Si una clave se expone, bórrala en Playit, crea un agente nuevo y actualiza `.env`.
+- Con `MC_ONLINE_MODE=FALSE`, cualquiera que conozca la dirección y un nombre de la lista blanca puede entrar. No publiques la dirección en lugares abiertos.
