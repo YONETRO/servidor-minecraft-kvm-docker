@@ -7,8 +7,9 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 | Parte | Estado |
 |---|---|
 | Servidor y túnel en VM Ubuntu (KVM), con `docker run` | **Probado en producción** (jugadores conectados) |
-| `docker-compose.yml` + `scripts/instalar-linux.sh` | Sintaxis validada. **Pendiente de prueba completa en un equipo nuevo** |
-| `scripts/instalar-windows.ps1` (Docker Desktop) | **No validado** |
+| `install.sh` y `scripts/instalar-linux.sh` | Sintaxis validada. **Pendiente de prueba en un equipo limpio** |
+| Instalador `.exe` de Windows (Inno Setup + GitHub Actions) | Preparado. **No compilado todavía** |
+| `scripts/instalar-windows.ps1` | **No validado** |
 | `scripts/backup.sh` | Sintaxis validada. Pendiente de prueba |
 | `tarea.sh` (acceso restringido por SSH) | **Probado** |
 
@@ -19,27 +20,24 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 - Cuenta gratuita en [playit.gg](https://playit.gg).
 - Mínimo recomendado: 4 GB de RAM libres y un disco SSD.
 
-## Instalación en Linux
+## Instalación en Linux (una línea)
 
 ```bash
-git clone https://github.com/YONETRO/servidor-minecraft-kvm-docker.git
-cd servidor-minecraft-kvm-docker
-bash scripts/instalar-linux.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/YONETRO/servidor-minecraft-kvm-docker/main/install.sh)
 ```
 
-1. Si Docker no está instalado, el script lo instala y pide cerrar sesión. Vuelve a entrar y ejecuta el script otra vez.
-2. Cuando pida la clave, pega la **secret key** del agente de Playit (ver "Crear el agente") y pulsa Enter. No se muestra.
-3. El script crea `.env`, las carpetas `data/` y `backups/`, y levanta los contenedores.
+Descarga el proyecto en `~/servidor-minecraft` y ejecuta el instalador. Si Docker no está, lo instala y pide volver a entrar en la sesión; después vuelve a ejecutar el mismo comando. Cuando pida la clave, pégala (no se muestra).
 
-## Instalación en Windows (no validada)
+En sistemas inmutables (Bazzite, Silverblue) el instalador no puede instalar Docker: usa un contenedor distrobox o una VM Ubuntu.
 
-```powershell
-git clone https://github.com/YONETRO/servidor-minecraft-kvm-docker.git
-cd servidor-minecraft-kvm-docker
-.\scripts\instalar-windows.ps1
-```
+## Instalación en Windows (.exe)
 
-Si el script pide la clave, abre `.env` con `notepad .env`, pega la clave en `PLAYIT_SECRET=` y vuelve a ejecutar el script.
+1. Instala **Docker Desktop** con WSL2 (el instalador te guía si falta).
+2. Descarga `instalador-servidor-minecraft-X.Y.Z.exe` desde la sección **Releases** del repositorio.
+3. Ejecútalo. Al terminar, abre `.env` desde el menú Inicio, pega tu clave de Playit en `PLAYIT_SECRET=` y guarda.
+4. Vuelve a abrir el acceso directo para levantar el servidor, o ejecuta `scripts\instalar-windows.ps1`.
+
+Para generar una versión nueva del instalador, crea un tag: `git tag v1.0.1 && git push origin v1.0.1`. GitHub compila el `.exe` y lo publica en Releases.
 
 ## Crear el agente y el túnel en Playit
 

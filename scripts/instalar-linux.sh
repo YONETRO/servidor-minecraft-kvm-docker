@@ -6,6 +6,13 @@ cd "$(dirname "$0")/.."
 
 echo "== 1/4 Docker =="
 if ! command -v docker >/dev/null 2>&1; then
+  if [ -x /usr/bin/rpm-ostree ] || [ -d /sysroot/ostree ]; then
+    echo "Este sistema es inmutable (Bazzite, Silverblue, Kinoite...)."
+    echo "El instalador no puede instalar Docker aquí. Opciones:"
+    echo "  - Docker dentro de un contenedor distrobox o en una VM Ubuntu (como la del proyecto)."
+    echo "  - Docker Desktop, si tu versión lo soporta."
+    exit 1
+  fi
   echo "Instalando Docker (get.docker.com)..."
   curl -fsSL https://get.docker.com | sudo sh
   sudo usermod -aG docker "$USER"

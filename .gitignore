@@ -8,3 +8,6 @@ data-*/
 id_*
 # Sistema
 .DS_Store
+
+# Instalador de Windows generado
+installer/windows/output/
