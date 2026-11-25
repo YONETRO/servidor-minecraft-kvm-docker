@@ -3,7 +3,7 @@
 #   bash <(curl -fsSL https://raw.githubusercontent.com/YONETRO/servidor-minecraft-kvm-docker/main/install.sh)
 set -euo pipefail
 
-REPO="https://github.com/YONETRO/servidor-minecraft-kvm-docker.git"
+REPO="${MC_REPO:-https://github.com/YONETRO/servidor-minecraft-kvm-docker.git}"
 DIR="${MC_DIR:-$HOME/servidor-minecraft}"
 
 command -v git >/dev/null 2>&1 || { echo "Instala git primero (sudo apt install -y git)."; exit 1; }
