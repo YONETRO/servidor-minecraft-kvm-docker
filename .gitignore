@@ -1,0 +1,10 @@
+# Datos del servidor y respaldos (no versionar)
+data/
+backups/
+data-*/
+# Secretos
+.env
+*.key
+id_*
+# Sistema
+.DS_Store
