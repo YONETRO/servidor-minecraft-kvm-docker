@@ -2,6 +2,8 @@
 
 Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el router**. El tráfico entra por un túnel de Playit.gg hacia un contenedor de Minecraft en tu equipo.
 
+> Si administras el servidor de producción (VM KVM en Bazzite, respaldos con cron, llave SSH restringida y rotación de la clave), esa documentación completa está en [docs/produccion.md](docs/produccion.md).
+
 ## Estado de validación
 
 | Parte | Estado |
