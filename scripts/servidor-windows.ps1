@@ -4,6 +4,8 @@ param([ValidateSet('encender', 'apagar', 'estado')][string]$Accion = 'estado')
 
 $Distro  = 'Ubuntu'
 $Carpeta = '/root/servidor-minecraft'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$OutputEncoding = [Text.Encoding]::UTF8
 
 function Pausa { Read-Host 'Presiona Enter para cerrar' | Out-Null }
 

@@ -8,6 +8,8 @@
 # convertirse en excepciones. Los cmdlets usan -ErrorAction Stop y los programas
 # externos se revisan con $LASTEXITCODE.
 $ErrorActionPreference = 'Continue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$OutputEncoding = [Text.Encoding]::UTF8
 $Distro  = 'Ubuntu'
 $Repo    = 'https://github.com/YONETRO/servidor-minecraft-kvm-docker.git'
 $Destino = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
@@ -68,6 +70,8 @@ try {
     if ($distros -notcontains $Distro) {
         Write-Log "Instalando $Distro..."
         & wsl --install -d $Distro --no-launch
+        # Si la tienda de Microsoft esta bloqueada, se intenta con la descarga directa.
+        if ($LASTEXITCODE -ne 0) { & wsl --install -d $Distro --no-launch --web-download }
         if ($LASTEXITCODE -ne 0) { Salir "No se pudo instalar $Distro en WSL." }
     } else {
         Write-Log "$Distro ya estaba instalado."

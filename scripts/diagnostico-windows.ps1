@@ -6,6 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\diagnostico-windows.ps1
 
 $ErrorActionPreference = 'Continue'
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+$OutputEncoding = [Text.Encoding]::UTF8
 $Distro   = 'Ubuntu'
 $Escritorio = [Environment]::GetFolderPath('Desktop')
 $Salida   = Join-Path $Escritorio 'diagnostico-servidor.txt'
@@ -30,7 +32,8 @@ function Add-Texto($Entrada) {
 
 function Add-Wsl([string]$Titulo, [string]$Comando) {
     Add-Seccion $Titulo
-    Add-Texto (& wsl -d $Distro -u root -- bash -c $Comando 2>&1)
+    # Los comandos viajan por entrada estandar: asi no se pierden comillas ni barras invertidas.
+    Add-Texto (($Comando -replace "`r", '') | & wsl -d $Distro -u root -- bash -s 2>&1)
 }
 
 Add-Seccion 'Fecha y usuario'
