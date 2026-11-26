@@ -8,8 +8,8 @@
 # convertirse en excepciones. Los cmdlets usan -ErrorAction Stop y los programas
 # externos se revisan con $LASTEXITCODE.
 $ErrorActionPreference = 'Continue'
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$OutputEncoding = [Text.Encoding]::UTF8
+# Entrada a los programas de Linux sin BOM (un BOM rompe el primer comando).
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $Distro  = 'Ubuntu'
 $Repo    = 'https://github.com/YONETRO/servidor-minecraft-kvm-docker.git'
 $Destino = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'

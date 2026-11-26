@@ -6,8 +6,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\diagnostico-windows.ps1
 
 $ErrorActionPreference = 'Continue'
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$OutputEncoding = [Text.Encoding]::UTF8
+# Entrada a los programas de Linux sin BOM (un BOM rompe el primer comando).
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
 $Distro   = 'Ubuntu'
 $Escritorio = [Environment]::GetFolderPath('Desktop')
 $Salida   = Join-Path $Escritorio 'diagnostico-servidor.txt'

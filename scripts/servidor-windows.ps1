@@ -4,8 +4,8 @@ param([ValidateSet('encender', 'apagar', 'estado')][string]$Accion = 'estado')
 
 $Distro  = 'Ubuntu'
 $Carpeta = '/root/servidor-minecraft'
-try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-$OutputEncoding = [Text.Encoding]::UTF8
+# Entrada a los programas de Linux sin BOM (un BOM rompe el primer comando).
+$OutputEncoding = New-Object System.Text.UTF8Encoding $false
 
 function Pausa { Read-Host 'Presiona Enter para cerrar' | Out-Null }
 
