@@ -98,7 +98,9 @@ apt-get install -y -qq git curl ca-certificates >/dev/null
     $raiz = Split-Path -Parent $PSScriptRoot
     if (Test-Path (Join-Path $raiz 'docker-compose.yml')) {
         Write-Log 'Copiando el servidor a Ubuntu...'
-        $rutaWsl = (& wsl -d $Distro -u root -- wslpath -a $raiz).Trim()
+        # Ruta de Windows a la ruta de WSL (C:\Users\x -> /mnt/c/Users/x). No usamos wslpath:
+        # las barras invertidas se pierden al pasar argumentos por wsl.
+        $rutaWsl = '/mnt/' + $raiz.Substring(0, 1).ToLower() + ($raiz.Substring(2) -replace '\\', '/')
         & wsl -d $Distro -u root -- bash -c "mkdir -p /root/servidor-minecraft && cp -r '$rutaWsl'/. /root/servidor-minecraft/"
     } else {
         Write-Log 'Descargando el servidor desde GitHub...'
