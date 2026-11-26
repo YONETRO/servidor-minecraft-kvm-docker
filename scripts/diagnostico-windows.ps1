@@ -6,13 +6,11 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\diagnostico-windows.ps1
 
 $ErrorActionPreference = 'Continue'
-# Entrada a los programas de Linux sin BOM (un BOM rompe el primer comando).
-$OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$Distro   = 'Ubuntu'
+$Distro     = 'Ubuntu'
 $Escritorio = [Environment]::GetFolderPath('Desktop')
-$Salida   = Join-Path $Escritorio 'diagnostico-servidor.txt'
-$Datos    = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
-$Lineas   = New-Object System.Collections.Generic.List[string]
+$Salida     = Join-Path $Escritorio 'diagnostico-servidor.txt'
+$Datos      = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
+$Lineas     = New-Object System.Collections.Generic.List[string]
 
 function Ocultar([string]$Texto) {
     return ($Texto -replace '(?i)(PLAYIT_SECRET|SECRET_KEY)\s*[=:]\s*\S+', '$1=<oculto>')
@@ -30,10 +28,16 @@ function Add-Texto($Entrada) {
     }
 }
 
+# Los comandos de Ubuntu se escriben en un archivo .sh temporal (UTF-8 sin BOM)
+# y se ejecutan desde Windows. Asi no se pierden comillas, barras ni la primera linea.
 function Add-Wsl([string]$Titulo, [string]$Comando) {
     Add-Seccion $Titulo
-    # Los comandos viajan por entrada estandar: asi no se pierden comillas ni barras invertidas.
-    Add-Texto (($Comando -replace "`r", '') | & wsl -d $Distro -u root -- bash -s 2>&1)
+    $archivo = Join-Path $env:TEMP ('diagnostico-' + [guid]::NewGuid().ToString('N') + '.sh')
+    $contenido = ($Comando -replace "`r", '') + "`n"
+    [IO.File]::WriteAllText($archivo, $contenido, (New-Object System.Text.UTF8Encoding $false))
+    $ruta = '/mnt/' + $archivo.Substring(0, 1).ToLower() + ($archivo.Substring(2) -replace '\\', '/')
+    Add-Texto (& wsl -d $Distro -u root -- bash $ruta 2>&1)
+    Remove-Item -Path $archivo -ErrorAction SilentlyContinue
 }
 
 Add-Seccion 'Fecha y usuario'
@@ -48,7 +52,7 @@ Add-Texto ('Windows: ' + $os.Caption + ' compilacion ' + $os.BuildNumber)
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
 $sistema = Get-CimInstance Win32_ComputerSystem
 Add-Texto ('CPU: ' + $cpu.Name)
-Add-Texto ('Virtualizacion en BIOS: ' + $cpu.VirtualizationFirmwareEnabled)
+Add-Texto ('Virtualizacion en BIOS (puede salir falsa aunque WSL funcione): ' + $cpu.VirtualizationFirmwareEnabled)
 Add-Texto ('Hipervisor activo: ' + $sistema.HypervisorPresent)
 Add-Texto ('RAM total GB: ' + [math]::Round($os.TotalVisibleMemorySize / 1MB, 1))
 Add-Texto ('Disco libre en C GB: ' + [math]::Round((Get-PSDrive C).Free / 1GB, 1))
@@ -79,16 +83,56 @@ Add-Texto ('Control copiado en ' + $Datos + ': ' + (Test-Path (Join-Path $Datos 
 Add-Seccion 'Tareas programadas (deben ser ninguna)'
 Add-Texto (Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.TaskName -like 'ServidorMinecraft*' } | ForEach-Object { $_.TaskName })
 
-Add-Wsl 'Ubuntu: sistema y systemd' 'cat /etc/os-release | head -n 3; echo ---; cat /etc/wsl.conf 2>/dev/null; echo ---; systemctl is-system-running; echo ---; uname -r'
-Add-Wsl 'Ubuntu: repo del servidor' 'cd /root/servidor-minecraft 2>/dev/null && git log --oneline -3; echo ---; ls -la /root/servidor-minecraft 2>&1 | head -n 40'
-Add-Wsl 'Ubuntu: datos del mundo' 'du -sh /root/servidor-minecraft/data 2>&1; ls -la /root/servidor-minecraft/data 2>&1 | head -n 20'
-Add-Wsl 'Ubuntu: configuracion (claves ocultas)' 'cat /root/servidor-minecraft/.env 2>&1'
-Add-Wsl 'Docker: estado del servicio' 'systemctl is-active docker; docker version --format "{{.Server.Version}}" 2>&1; docker info 2>&1 | head -n 20'
-Add-Wsl 'Docker: contenedores' 'cd /root/servidor-minecraft && docker compose ps -a 2>&1'
-Add-Wsl 'Docker: logs de Minecraft (ultimas 150)' 'cd /root/servidor-minecraft && docker compose logs --tail 150 minecraft 2>&1'
-Add-Wsl 'Docker: logs de Playit (ultimas 60)' 'cd /root/servidor-minecraft && docker compose logs --tail 60 playit 2>&1 | sed "s/\x1b\[[0-9;]*m//g"'
-Add-Wsl 'Puerto 25565 dentro de Ubuntu' 'ss -ltn | grep 25565 || echo "no escucha"'
-Add-Wsl 'Journal de Docker (ultimas 40)' 'journalctl -u docker --no-pager -n 40 2>&1'
+Add-Wsl 'Ubuntu: sistema y systemd' @'
+cat /etc/os-release | head -n 3
+echo ---
+cat /etc/wsl.conf 2>/dev/null
+echo ---
+systemctl is-system-running
+echo ---
+uname -r
+'@
+
+Add-Wsl 'Ubuntu: repo del servidor' @'
+cd /root/servidor-minecraft 2>/dev/null && git log --oneline -3
+echo ---
+ls -la /root/servidor-minecraft 2>&1 | head -n 40
+'@
+
+Add-Wsl 'Ubuntu: datos del mundo' @'
+du -sh /root/servidor-minecraft/data 2>&1
+ls -la /root/servidor-minecraft/data 2>&1 | head -n 20
+'@
+
+Add-Wsl 'Ubuntu: configuracion (claves ocultas)' @'
+cat /root/servidor-minecraft/.env 2>&1
+'@
+
+Add-Wsl 'Docker: estado del servicio' @'
+systemctl is-active docker
+docker version --format '{{.Server.Version}}' 2>&1
+docker info 2>&1 | head -n 20
+'@
+
+Add-Wsl 'Docker: contenedores' @'
+cd /root/servidor-minecraft && docker compose ps -a 2>&1
+'@
+
+Add-Wsl 'Docker: logs de Minecraft (ultimas 150)' @'
+cd /root/servidor-minecraft && docker compose logs --tail 150 minecraft 2>&1
+'@
+
+Add-Wsl 'Docker: logs de Playit (ultimas 60)' @'
+cd /root/servidor-minecraft && docker compose logs --tail 60 playit 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
+'@
+
+Add-Wsl 'Puerto 25565 dentro de Ubuntu' @'
+ss -ltn | grep 25565 || echo "no escucha"
+'@
+
+Add-Wsl 'Journal de Docker (ultimas 40)' @'
+journalctl -u docker --no-pager -n 40 2>&1
+'@
 
 $Lineas | Set-Content -Path $Salida -Encoding UTF8
 Write-Host ''
