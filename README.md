@@ -59,7 +59,7 @@ Todo se cambia en `.env` (ver `.env.example`):
 | `MC_LOADER` | `0.20.1` | Versión del loader de Fabric. |
 | `MC_MEMORY` | `2G` | Memoria del servidor. |
 | `MC_MAX_PLAYERS` | `5` | Máximo de jugadores. |
-| `MC_ONLINE_MODE` | `TRUE` | `FALSE` permite cuentas sin licencia. Úsalo solo con lista blanca. |
+| `MC_ONLINE_MODE` | `FALSE` | `FALSE` (por defecto) acepta cuentas originales y sin licencia. `TRUE` solo cuentas originales. Con `FALSE`, cualquiera que tenga la dirección puede entrar: activa la lista blanca para limitarlo. |
 | `MC_ENFORCE_WHITELIST` / `MC_WHITELIST` | `FALSE` / vacío | Lista blanca de nombres separados por coma. |
 
 Después de cambiar `.env`, aplica los cambios con `docker compose up -d`.
