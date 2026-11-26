@@ -1,23 +1,139 @@
-# Instala y levanta el servidor en Windows (requiere Docker Desktop con WSL2).
-# Uso (PowerShell, desde la carpeta del proyecto): .\scripts\instalar-windows.ps1
-# ESTADO: no validado todavía en Windows.
+# Instalador del servidor de Minecraft para Windows.
+# Ejecutar desde PowerShell "como administrador", dentro de la carpeta del proyecto:
+#   powershell -ExecutionPolicy Bypass -File scripts\instalar-windows.ps1
+# Si Windows pide reiniciar, reinicia y vuelve a ejecutar exactamente el mismo comando.
+# Es seguro repetirlo: lo que ya esta hecho se salta y los datos del mundo se conservan.
+
 $ErrorActionPreference = 'Stop'
-Set-Location (Split-Path -Parent $PSScriptRoot)
+$Distro  = 'Ubuntu'
+$Repo    = 'https://github.com/YONETRO/servidor-minecraft-kvm-docker.git'
+$Destino = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
+$Log     = Join-Path $Destino 'instalacion.log'
 
-Write-Host "== 1/4 Docker =="
-docker version --format '{{.Server.Version}}' | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host "Inicia Docker Desktop y vuelve a ejecutar este script."; exit 1 }
+New-Item -ItemType Directory -Force -Path $Destino | Out-Null
 
-Write-Host "== 2/4 Configuración =="
-if (-not (Test-Path .env)) { Copy-Item .env.example .env; Write-Host "Creado .env" }
-if (-not (Select-String -Path .env -Pattern '^PLAYIT_SECRET=.+' -Quiet)) {
-  Write-Host "Falta PLAYIT_SECRET en .env. Ábrelo con: notepad .env, pega la clave y vuelve a ejecutar."
-  exit 1
+function Write-Log([string]$Mensaje) {
+    $linea = '{0} {1}' -f (Get-Date -Format 'HH:mm:ss'), $Mensaje
+    Write-Host $linea
+    Add-Content -Path $Log -Value $linea
 }
 
-Write-Host "== 3/4 Carpetas =="
-New-Item -ItemType Directory -Force data, backups | Out-Null
+function Salir([string]$Mensaje, [int]$Codigo = 1) {
+    Write-Log $Mensaje
+    Read-Host 'Presiona Enter para cerrar' | Out-Null
+    exit $Codigo
+}
 
-Write-Host "== 4/4 Arranque =="
-docker compose up -d
-docker compose ps
+function Test-Administrador {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+if (-not (Test-Administrador)) {
+    Salir 'Abre PowerShell como administrador (clic derecho en PowerShell > Ejecutar como administrador) y vuelve a ejecutar este comando.'
+}
+
+try {
+    Write-Log '== Instalador de Minecraft para Windows =='
+
+    # 1. Virtualizacion activada en la BIOS
+    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+    $sistema = Get-CimInstance Win32_ComputerSystem
+    if (-not $cpu.VirtualizationFirmwareEnabled -and -not $sistema.HypervisorPresent) {
+        Salir 'La virtualizacion esta desactivada en la BIOS. Activa Intel VT-x o AMD-V, reinicia y vuelve a ejecutar este comando.'
+    }
+    Write-Log 'Virtualizacion: OK'
+
+    # 2. Funciones de Windows para WSL2. Si se activan ahora, hace falta reiniciar.
+    $activadas = $false
+    foreach ($f in 'VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux') {
+        if ((Get-WindowsOptionalFeature -Online -FeatureName $f).State -ne 'Enabled') {
+            Write-Log "Activando $f ..."
+            Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart | Out-Null
+            $activadas = $true
+        }
+    }
+    if ($activadas) {
+        Salir 'Se activaron funciones de Windows. REINICIA la computadora y vuelve a ejecutar este mismo comando.' 0
+    }
+
+    # 3. WSL2 y Ubuntu (sin crear usuario: se usa root)
+    Write-Log 'Preparando WSL2...'
+    & wsl --set-default-version 2 *> $null
+    & wsl --update *> $null
+    $distros = (& wsl -l -q 2>$null) | ForEach-Object { ($_ -replace "`0", '').Trim() }
+    if ($distros -notcontains $Distro) {
+        Write-Log "Instalando $Distro..."
+        & wsl --install -d $Distro --no-launch
+        if ($LASTEXITCODE -ne 0) { Salir "No se pudo instalar $Distro en WSL." }
+    } else {
+        Write-Log "$Distro ya estaba instalado."
+    }
+
+    # 4. Ubuntu: systemd (para Docker) y herramientas base. Todo como root.
+    Write-Log 'Configurando Ubuntu...'
+    $configurar = @'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+printf "[boot]\nsystemd=true\n" > /etc/wsl.conf
+apt-get update -qq
+apt-get install -y -qq git curl ca-certificates >/dev/null
+'@
+    ($configurar -replace "`r", '') | & wsl -d $Distro -u root -- bash -s
+    if ($LASTEXITCODE -ne 0) { Salir 'No se pudo configurar Ubuntu.' }
+    & wsl --terminate $Distro *> $null
+
+    Write-Log 'Esperando a que Ubuntu arranque...'
+    $listo = $false
+    for ($i = 0; $i -lt 60 -and -not $listo; $i++) {
+        $estado = (& wsl -d $Distro -u root -- systemctl is-system-running 2>$null) -join ''
+        if ($estado -match 'running|degraded') { $listo = $true } else { Start-Sleep -Seconds 3 }
+    }
+    if (-not $listo) { Salir 'Ubuntu no arranco con systemd. Revisa el log.' }
+
+    # 5. Copiar el servidor a Ubuntu. Solo se actualiza el codigo: data/ y .env no se tocan.
+    $raiz = Split-Path -Parent $PSScriptRoot
+    if (Test-Path (Join-Path $raiz 'docker-compose.yml')) {
+        Write-Log 'Copiando el servidor a Ubuntu...'
+        $rutaWsl = (& wsl -d $Distro -u root -- wslpath -a $raiz).Trim()
+        & wsl -d $Distro -u root -- bash -c "mkdir -p /root/servidor-minecraft && cp -r '$rutaWsl'/. /root/servidor-minecraft/"
+    } else {
+        Write-Log 'Descargando el servidor desde GitHub...'
+        & wsl -d $Distro -u root -- bash -c "if [ -d /root/servidor-minecraft/.git ]; then git -C /root/servidor-minecraft pull --ff-only; else git clone '$Repo' /root/servidor-minecraft; fi"
+    }
+    if ($LASTEXITCODE -ne 0) { Salir 'No se pudo copiar ni descargar el servidor dentro de Ubuntu.' }
+
+    # 6. Docker, Minecraft y Playit (el mismo instalador que en Linux)
+    Write-Log 'Instalando Docker y el servidor. La primera vez tarda varios minutos.'
+    Write-Log 'Cuando aparezca la pregunta, pega la clave de Playit (no se muestra).'
+    & wsl -d $Distro -u root -- bash -c 'cd /root/servidor-minecraft && bash scripts/instalar-linux.sh'
+    if ($LASTEXITCODE -ne 0) { Salir 'La instalacion del servidor no termino bien. Revisa el mensaje de arriba.' }
+
+    # 7. Control para el usuario: accesos directos, sin tareas ni arranque automatico.
+    Write-Log 'Creando los accesos directos Encender y Apagar...'
+    Copy-Item -Path (Join-Path $PSScriptRoot 'servidor-windows.ps1') -Destination $Destino -Force
+    $control = Join-Path $Destino 'servidor-windows.ps1'
+    $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Servidor de Minecraft'
+    New-Item -ItemType Directory -Force -Path $menu | Out-Null
+    $shell = New-Object -ComObject WScript.Shell
+    $accesos = @(
+        @{ Nombre = 'Encender servidor de Minecraft'; Accion = 'encender' },
+        @{ Nombre = 'Apagar servidor de Minecraft';   Accion = 'apagar' },
+        @{ Nombre = 'Estado del servidor de Minecraft'; Accion = 'estado' }
+    )
+    foreach ($a in $accesos) {
+        foreach ($carpeta in @([Environment]::GetFolderPath('Desktop'), $menu)) {
+            $lnk = $shell.CreateShortcut((Join-Path $carpeta ($a.Nombre + '.lnk')))
+            $lnk.TargetPath = 'powershell.exe'
+            $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$control`" -Accion $($a.Accion)"
+            $lnk.WorkingDirectory = $Destino
+            $lnk.Save()
+        }
+    }
+
+    Write-Log 'Listo. Usa "Encender servidor de Minecraft" cuando quieras jugar y "Apagar servidor de Minecraft" al terminar.'
+} catch {
+    Salir $_.Exception.Message
+}
+
+Read-Host 'Presiona Enter para cerrar' | Out-Null
