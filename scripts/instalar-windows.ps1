@@ -4,7 +4,10 @@
 # Si Windows pide reiniciar, reinicia y vuelve a ejecutar exactamente el mismo comando.
 # Es seguro repetirlo: lo que ya esta hecho se salta y los datos del mundo se conservan.
 
-$ErrorActionPreference = 'Stop'
+# Los programas externos (wsl, dism) escriben avisos por error estandar: no deben
+# convertirse en excepciones. Los cmdlets usan -ErrorAction Stop y los programas
+# externos se revisan con $LASTEXITCODE.
+$ErrorActionPreference = 'Continue'
 $Distro  = 'Ubuntu'
 $Repo    = 'https://github.com/YONETRO/servidor-minecraft-kvm-docker.git'
 $Destino = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
@@ -47,9 +50,9 @@ try {
     # 2. Funciones de Windows para WSL2. Si se activan ahora, hace falta reiniciar.
     $activadas = $false
     foreach ($f in 'VirtualMachinePlatform', 'Microsoft-Windows-Subsystem-Linux') {
-        if ((Get-WindowsOptionalFeature -Online -FeatureName $f).State -ne 'Enabled') {
+        if ((Get-WindowsOptionalFeature -Online -FeatureName $f -ErrorAction Stop).State -ne 'Enabled') {
             Write-Log "Activando $f ..."
-            Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart | Out-Null
+            Enable-WindowsOptionalFeature -Online -FeatureName $f -All -NoRestart -ErrorAction Stop | Out-Null
             $activadas = $true
         }
     }
@@ -59,8 +62,8 @@ try {
 
     # 3. WSL2 y Ubuntu (sin crear usuario: se usa root)
     Write-Log 'Preparando WSL2...'
-    & wsl --set-default-version 2 *> $null
-    & wsl --update *> $null
+    & wsl --set-default-version 2 2>$null | Out-Null
+    & wsl --update 2>$null | Out-Null
     $distros = (& wsl -l -q 2>$null) | ForEach-Object { ($_ -replace "`0", '').Trim() }
     if ($distros -notcontains $Distro) {
         Write-Log "Instalando $Distro..."
@@ -111,7 +114,7 @@ apt-get install -y -qq git curl ca-certificates >/dev/null
 
     # 7. Control para el usuario: accesos directos, sin tareas ni arranque automatico.
     Write-Log 'Creando los accesos directos Encender y Apagar...'
-    Copy-Item -Path (Join-Path $PSScriptRoot 'servidor-windows.ps1') -Destination $Destino -Force
+    Copy-Item -Path (Join-Path $PSScriptRoot 'servidor-windows.ps1') -Destination $Destino -Force -ErrorAction Stop
     $control = Join-Path $Destino 'servidor-windows.ps1'
     $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Servidor de Minecraft'
     New-Item -ItemType Directory -Force -Path $menu | Out-Null
