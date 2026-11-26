@@ -30,12 +30,14 @@ services:
     image: ghcr.io/playit-cloud/playit-agent:1.0
     container_name: playit
     restart: unless-stopped
+    # Red del host: el túnel llega a Minecraft en 127.0.0.1:25565 (el puerto publicado
+    # por el contenedor minecraft), que es lo que Playit usa por defecto. Así no hay
+    # que configurar nada en playit.gg y no se rompe si Minecraft se reinicia.
+    network_mode: host
     environment:
       SECRET_KEY: "${PLAYIT_SECRET:?Define PLAYIT_SECRET en el archivo .env}"
     depends_on:
       - minecraft
-    networks:
-      - mc
 
 networks:
   mc:
