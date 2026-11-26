@@ -102,7 +102,7 @@ apt-get install -y -qq git curl ca-certificates >/dev/null
         # las barras invertidas se pierden al pasar argumentos por wsl.
         $rutaWsl = '/mnt/' + $raiz.Substring(0, 1).ToLower() + ($raiz.Substring(2) -replace '\\', '/')
         # Bash no acepta finales de linea CRLF: se normalizan a LF los scripts y los archivos de configuracion.
-        & wsl -d $Distro -u root -- bash -c "mkdir -p /root/servidor-minecraft && cp -r '$rutaWsl'/. /root/servidor-minecraft/ && find /root/servidor-minecraft -type f ( -name '*.sh' -o -name '*.yml' -o -name '*.example' ) -exec sed -i 's/\r$//' {} +"
+        & wsl -d $Distro -u root -- bash -c "mkdir -p /root/servidor-minecraft && cp -r '$rutaWsl'/. /root/servidor-minecraft/ && find /root/servidor-minecraft -type f \( -name '*.sh' -o -name '*.yml' -o -name '*.example' \) -exec sed -i 's/\r$//' {} +"
     } else {
         Write-Log 'Descargando el servidor desde GitHub...'
         & wsl -d $Distro -u root -- bash -c "if [ -d /root/servidor-minecraft/.git ]; then git -C /root/servidor-minecraft pull --ff-only; else git clone '$Repo' /root/servidor-minecraft; fi"
