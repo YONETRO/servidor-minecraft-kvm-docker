@@ -10,15 +10,15 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 |---|---|
 | Servidor y túnel en VM Ubuntu (KVM), con `docker run` | **Probado en producción** (jugadores conectados) |
 | `install.sh` y `scripts/instalar-linux.sh` | Probado en una VM Ubuntu 26.04 limpia (con clave de prueba). **Falta probar con una clave real de Playit** |
-| Instalador `.exe` de Windows (Inno Setup + GitHub Actions) | Preparado. **No compilado todavía** |
-| `scripts/instalar-windows.ps1` | **No validado** |
+| Instalador de Windows con WSL2 y Ubuntu (`scripts/instalar-windows.ps1`) | Probado en una PC Windows 10 Pro con instalación completa. **Falta probar desde cero en otra PC** |
+| Accesos directos Encender / Apagar / Estado (Windows) | Probados: encender y apagar |
 | `scripts/backup.sh` | Sintaxis validada. Pendiente de prueba |
 | `tarea.sh` (acceso restringido por SSH) | **Probado** |
 
 ## Requisitos
 
 - **Linux:** Ubuntu/Debian/Fedora con `curl`. El script instala Docker.
-- **Windows:** Docker Desktop con WSL2.
+- **Windows:** Windows 10 (versión 19041 o más nueva) o Windows 11, con la virtualización activada en la BIOS. El instalador prepara WSL2 y Ubuntu solo.
 - Cuenta gratuita en [playit.gg](https://playit.gg).
 - Mínimo recomendado: 4 GB de RAM libres y un disco SSD.
 
@@ -32,21 +32,21 @@ Descarga el proyecto en `~/servidor-minecraft` y ejecuta el instalador. Si Docke
 
 En sistemas inmutables (Bazzite, Silverblue) el instalador no puede instalar Docker: usa un contenedor distrobox o una VM Ubuntu.
 
-## Instalación en Windows (.exe)
+## Instalación en Windows
 
-1. Instala **Docker Desktop** con WSL2 (el instalador te guía si falta).
-2. Descarga `instalador-servidor-minecraft-X.Y.Z.exe` desde la sección **Releases** del repositorio.
-3. Ejecútalo. Al terminar, abre `.env` desde el menú Inicio, pega tu clave de Playit en `PLAYIT_SECRET=` y guarda.
-4. Vuelve a abrir el acceso directo para levantar el servidor, o ejecuta `scripts\instalar-windows.ps1`.
+1. Abre PowerShell **como administrador** en la carpeta del proyecto y ejecuta `powershell -ExecutionPolicy Bypass -File scripts\instalar-windows.ps1`.
+2. Si Windows pide reiniciar, reinicia y vuelve a ejecutar el mismo comando.
+3. Cuando pida la clave, pega tu clave de Playit (no se muestra). Crea el agente antes en playit.gg.
+4. Usa los accesos directos **Encender servidor de Minecraft** y **Apagar servidor de Minecraft** del escritorio.
 
-Para generar una versión nueva del instalador, crea un tag: `git tag v1.0.1 && git push origin v1.0.1`. GitHub compila el `.exe` y lo publica en Releases.
+Para desinstalar y volver a probar desde cero: `powershell -ExecutionPolicy Bypass -File scripts\desinstalar-windows.ps1`. Guarda una copia del mundo en el escritorio antes de borrar.
 
 ## Crear el agente y el túnel en Playit
 
 1. Entra a [playit.gg](https://playit.gg) → **Agents → Add Agent → Docker**. Copia la **secret key**.
 2. Después del arranque, ve a **Tunnels → Create tunnel**:
    - Tipo: **Minecraft Java**.
-   - Destino local: **`minecraft:25565`** con la instalación de compose (contenedores en la misma red). Si usas la configuración antigua de VM con `--net=host`, el destino es `127.0.0.1:25565`.
+   - Destino local: **`127.0.0.1:25565`** (es el valor por defecto). Playit corre en la red del host, así que no hay que cambiarlo.
 3. Playit te dará una dirección pública del tipo `algo.tun.ply.gg`. Esa es la que pasas a tus amigos.
 
 ## Configuración
