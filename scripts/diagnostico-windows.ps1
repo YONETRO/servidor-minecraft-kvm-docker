@@ -8,7 +8,10 @@
 $ErrorActionPreference = 'Continue'
 $Distro     = 'Ubuntu'
 $Escritorio = [Environment]::GetFolderPath('Desktop')
-$Salida     = Join-Path $Escritorio 'diagnostico-servidor.txt'
+# Cada ejecucion crea un archivo nuevo: diagnostico-servidor-1.txt, -2, -3... Nunca sobrescribe.
+$numero = 1
+while (Test-Path (Join-Path $Escritorio ('diagnostico-servidor-{0}.txt' -f $numero))) { $numero++ }
+$Salida     = Join-Path $Escritorio ('diagnostico-servidor-{0}.txt' -f $numero)
 $Datos      = Join-Path $env:LOCALAPPDATA 'ServidorMinecraft'
 $Lineas     = New-Object System.Collections.Generic.List[string]
 
@@ -43,6 +46,8 @@ function Add-Wsl([string]$Titulo, [string]$Comando) {
 Add-Seccion 'Fecha y usuario'
 Add-Texto ((Get-Date).ToString('yyyy-MM-dd HH:mm:ss'))
 Add-Texto ('Usuario: ' + $env:USERNAME + '  Equipo: ' + $env:COMPUTERNAME)
+Add-Texto ('Diagnostico numero: ' + $numero)
+Add-Texto ('Version del codigo (commit): ' + (& git -C (Split-Path -Parent $PSScriptRoot) rev-parse --short HEAD 2>&1))
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 Add-Texto ('Como administrador: ' + (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
 
