@@ -2,6 +2,7 @@
 # Panel del servidor (ventana nativa): encender, apagar y ver el estado.
 # Se ejecuta desde la carpeta del servidor (la que tiene .env y data/).
 set -uo pipefail
+export PATH="$HOME/.local/bin:$PATH"
 
 command -v zenity >/dev/null 2>&1 || { echo "Falta zenity."; exit 1; }
 cd "$(dirname "$0")/.."

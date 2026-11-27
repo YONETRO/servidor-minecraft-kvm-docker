@@ -101,25 +101,105 @@ usar_podman() {
   export COMPOSE_FILE="docker-compose.yml:docker-compose.podman.yml"
 }
 
+# Instala paquetes con el gestor del sistema (solo en sistemas no inmutables).
+instalar_paquete() {
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update -qq && sudo apt-get install -y -qq "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y "$@"
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper install -y "$@"
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm "$@"
+  else
+    return 1
+  fi
+}
+
+# Sistemas inmutables: si falta Podman, se instala en el sistema base. Primero se intenta
+# aplicarlo sin reiniciar (-A); si no se puede, el usuario reinicia una sola vez.
+asegurar_podman_inmutable() { # $1 = check
+  if command -v podman >/dev/null 2>&1; then
+    usar_podman
+    return 0
+  fi
+  [ "$1" -eq 1 ] && fallo "Falta Podman."
+  echo "  Instalando Podman en el sistema base (rpm-ostree)..."
+  if sudo rpm-ostree install -y -A podman >/dev/null 2>&1 && command -v podman >/dev/null 2>&1; then
+    usar_podman
+    ok "Podman instalado sin reiniciar."
+    return 0
+  fi
+  sudo rpm-ostree install -y podman || fallo "No se pudo instalar Podman con rpm-ostree."
+  aviso "Podman quedó instalado y necesita reiniciar el equipo. Reinicia y vuelve a ejecutar: bash scripts/instalar-linux.sh"
+  exit 0
+}
+
+# Instala podman-compose solo para tu usuario: no toca el sistema base ni necesita reinicio.
+instalar_podman_compose_usuario() {
+  local venv="$HOME/.local/share/servidor-minecraft/compose-venv"
+  mkdir -p "$HOME/.local/bin" "$(dirname "$venv")"
+  if python3 -m venv "$venv" >/dev/null 2>&1 && "$venv/bin/pip" install -q podman-compose >/dev/null 2>&1; then
+    ln -sf "$venv/bin/podman-compose" "$HOME/.local/bin/podman-compose"
+    return 0
+  fi
+  rm -rf "$venv"
+  python3 -m pip install --user -q --break-system-packages podman-compose >/dev/null 2>&1
+}
+
+# Podman necesita podman-compose para usar el archivo docker-compose.
+asegurar_compose_podman() { # $1 = check
+  export PATH="$HOME/.local/bin:$PATH"
+  if podman compose version >/dev/null 2>&1; then
+    return 0
+  fi
+  [ "$1" -eq 1 ] && fallo "Falta podman-compose."
+  echo "  Instalando podman-compose para tu usuario..."
+  instalar_podman_compose_usuario || fallo "No se pudo instalar podman-compose."
+  podman compose version >/dev/null 2>&1 || fallo "podman-compose se instaló pero no responde."
+  ok "podman-compose instalado"
+}
+
+# Panel y configuración con ventana: zenity. Sin pantalla no hace falta.
+asegurar_zenity() { # $1 = check
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || return 0
+  command -v zenity >/dev/null 2>&1 && return 0
+  [ "$1" -eq 1 ] && return 0
+  if es_inmutable; then
+    aviso "Falta zenity: la configuración se hará en la terminal."
+    return 0
+  fi
+  if instalar_paquete zenity; then
+    ok "zenity instalado"
+  else
+    aviso "No pude instalar zenity: la configuración se hará en la terminal."
+  fi
+}
+
 verificar_requisitos() {
   local check="$1"
-  if ! command -v docker >/dev/null 2>&1; then
-    if es_inmutable; then
-      command -v podman >/dev/null 2>&1 || fallo "Sistema inmutable sin Docker ni Podman. Revisa la instalación del sistema."
-      usar_podman
-    else
-      [ "$check" -eq 1 ] && fallo "Docker no está instalado."
-      instalar_docker
-    fi
+  if ! command -v curl >/dev/null 2>&1; then
+    [ "$check" -eq 1 ] && fallo "Falta curl."
+    instalar_paquete curl || fallo "No se pudo instalar curl."
+  fi
+  if command -v docker >/dev/null 2>&1; then
+    DK="docker"
+  elif es_inmutable; then
+    asegurar_podman_inmutable "$check"
+  else
+    [ "$check" -eq 1 ] && fallo "Docker no está instalado."
+    instalar_docker
   fi
   if [ "$DK" = "docker" ]; then
     ok "Docker $(docker --version | awk '{print $3}' | tr -d ,)"
     asegurar_acceso_docker
   else
+    asegurar_compose_podman "$check"
     ok "Podman $(podman --version | awk '{print $3}') (rootless)"
   fi
   $DK compose version >/dev/null 2>&1 || fallo "Falta 'compose' (Docker: plugin docker compose; Podman: podman-compose)."
   ok "compose disponible"
+  asegurar_zenity "$check"
 
   # Un contenedor 'minecraft' de una instalación anterior (sin compose) choca con este proyecto.
   if $DK container inspect minecraft >/dev/null 2>&1; then
