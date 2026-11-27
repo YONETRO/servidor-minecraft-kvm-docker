@@ -30,6 +30,30 @@ asegurar_acceso_docker() {
   fallo "Docker no responde. Revisa: sudo systemctl status docker"
 }
 
+# Instala Docker segun la distribucion:
+#  - Arch: pacman.
+#  - Ubuntu, Debian, Fedora, CentOS, RHEL...: get.docker.com. Si falla en Fedora, usa sus paquetes.
+#  - Sistemas inmutables (Bazzite, Silverblue): no se puede; el script lo avisa antes.
+instalar_docker() {
+  if command -v pacman >/dev/null 2>&1; then
+    echo "  Instalando Docker con pacman..."
+    sudo pacman -S --needed --noconfirm docker docker-compose || fallo "No se pudo instalar Docker con pacman."
+  else
+    echo "  Instalando Docker con get.docker.com (tarda unos minutos)..."
+    if ! curl -fsSL https://get.docker.com | sudo sh; then
+      if command -v dnf >/dev/null 2>&1; then
+        aviso "get.docker.com fallo. Intento con los paquetes de Fedora."
+        sudo dnf install -y moby-engine docker-compose || fallo "No se pudo instalar Docker con dnf."
+      else
+        fallo "No se pudo instalar Docker. Revisa la conexion a Internet."
+      fi
+    fi
+  fi
+  sudo systemctl enable --now docker >/dev/null 2>&1 || fallo "Docker se instalo pero no arranca. Revisa: sudo systemctl status docker"
+  sudo usermod -aG docker "${USER:-$(id -un)}"
+  ok "Docker instalado."
+}
+
 # Repite un comando hasta $1 veces (las descargas por red a veces fallan).
 reintentar() {
   local intentos="$1" i
@@ -72,10 +96,7 @@ verificar_requisitos() {
       fallo "Sistema inmutable sin Docker (Bazzite, Silverblue...). Usa un contenedor distrobox o una VM Ubuntu."
     fi
     [ "$check" -eq 1 ] && fallo "Docker no está instalado."
-    echo "  Instalando Docker con get.docker.com (tarda unos minutos)..."
-    curl -fsSL https://get.docker.com | sudo sh || fallo "No se pudo instalar Docker. Revisa la conexión a Internet."
-    sudo usermod -aG docker "${USER:-$(id -un)}"
-    ok "Docker instalado."
+    instalar_docker
   fi
   ok "Docker $(docker --version | awk '{print $3}' | tr -d ,)"
 

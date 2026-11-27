@@ -6,12 +6,25 @@ set -euo pipefail
 REPO="${MC_REPO:-https://github.com/YONETRO/servidor-minecraft-kvm-docker.git}"
 DIR="${MC_DIR:-$HOME/servidor-minecraft}"
 
-# Si falta git (algunas instalaciones mínimas no lo traen), lo instalamos.
-if ! command -v git >/dev/null 2>&1; then
-  command -v apt-get >/dev/null 2>&1 || { echo "Instala git y vuelve a ejecutar este comando."; exit 1; }
+# Instala git con el gestor de paquetes que tenga la distribución.
+instalar_git() {
   echo "Instalando git..."
-  sudo apt-get update -qq
-  sudo apt-get install -y -qq git
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update -qq && sudo apt-get install -y -qq git
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y -q git
+  elif command -v pacman >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm git
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper --non-interactive install git
+  else
+    echo "No encuentro un gestor de paquetes conocido. Instala git y vuelve a ejecutar este comando."
+    exit 1
+  fi
+}
+
+if ! command -v git >/dev/null 2>&1; then
+  instalar_git
 fi
 
 if [ -d "$DIR/.git" ]; then

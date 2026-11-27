@@ -23,7 +23,8 @@ services:
     ports:
       - "127.0.0.1:25565:25565"
     volumes:
-      - ./data:/data
+      # :z = etiqueta de SELinux (Fedora). En Ubuntu no tiene efecto.
+      - ./data:/data:z
     networks:
       - mc
 
