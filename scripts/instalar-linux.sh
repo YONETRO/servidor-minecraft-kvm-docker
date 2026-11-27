@@ -476,6 +476,27 @@ esperar_log() {
   return 1
 }
 
+# Acceso directo en el menú de aplicaciones: abre el panel (encender, apagar, estado).
+crear_acceso_directo() {
+  command -v zenity >/dev/null 2>&1 || return 0
+  local dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+  mkdir -p "$dir" || { aviso "No pude crear el acceso directo."; return 0; }
+  cat > "$dir/servidor-minecraft.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Servidor de Minecraft
+Comment=Encender, apagar y ver el estado del servidor
+Exec=bash "$PWD/scripts/servidor-linux.sh"
+Terminal=false
+Categories=Game;
+Icon=applications-games
+EOF
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$dir" 2>/dev/null || true
+  fi
+  ok "Acceso directo creado: Servidor de Minecraft (menú de aplicaciones)"
+}
+
 main() {
   cd "$(dirname "$0")/.."
   local check=0 arg
@@ -534,6 +555,7 @@ main() {
   fi
 
   $DK compose ps
+  crear_acceso_directo
   if [ "$tunel_ok" -eq 1 ]; then
     ok "Instalación terminada. La dirección pública para tus amigos está en playit.gg."
   else
