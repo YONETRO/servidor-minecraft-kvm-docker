@@ -6,6 +6,7 @@
 #   bash scripts/instalar-linux.sh            instala o actualiza
 #   bash scripts/instalar-linux.sh --check    solo revisa requisitos, no arranca nada
 #   bash scripts/instalar-linux.sh --clave    vuelve a pedir la clave de Playit
+#   bash scripts/instalar-linux.sh --configurar   vuelve a preguntar memoria, jugadores, licencia y lista blanca
 set -euo pipefail
 
 ok()    { echo "  [OK] $*"; }
@@ -17,6 +18,7 @@ fallo() { echo "  [ERROR] $*" >&2; exit 1; }
 # cerrar sesión, si hace falta el instalador usa 'sudo docker' en esta misma ejecución.
 DK="docker"
 PEDIR_CLAVE=0
+PEDIR_CONFIG=0
 
 asegurar_acceso_docker() {
   if docker info >/dev/null 2>&1; then
@@ -89,25 +91,41 @@ guardar_clave() {
   chmod 600 .env
 }
 
+# Sistemas inmutables (Bazzite, Silverblue...): no se puede instalar Docker, pero traen Podman.
+es_inmutable() { [ -x /usr/bin/rpm-ostree ] || [ -d /sysroot/ostree ]; }
+
+# Usa Podman rootless en lugar de Docker. Mismas imágenes y mismo compose; cambia el motor.
+usar_podman() {
+  DK="podman"
+  # Docker no entiende la opción de Podman; por eso el mapeo de usuario va en un archivo aparte.
+  export COMPOSE_FILE="docker-compose.yml:docker-compose.podman.yml"
+}
+
 verificar_requisitos() {
   local check="$1"
   if ! command -v docker >/dev/null 2>&1; then
-    if [ -x /usr/bin/rpm-ostree ] || [ -d /sysroot/ostree ]; then
-      fallo "Sistema inmutable sin Docker (Bazzite, Silverblue...). Usa un contenedor distrobox o una VM Ubuntu."
+    if es_inmutable; then
+      command -v podman >/dev/null 2>&1 || fallo "Sistema inmutable sin Docker ni Podman. Revisa la instalación del sistema."
+      usar_podman
+    else
+      [ "$check" -eq 1 ] && fallo "Docker no está instalado."
+      instalar_docker
     fi
-    [ "$check" -eq 1 ] && fallo "Docker no está instalado."
-    instalar_docker
   fi
-  ok "Docker $(docker --version | awk '{print $3}' | tr -d ,)"
-
-  asegurar_acceso_docker
-  $DK compose version >/dev/null 2>&1 || fallo "Falta el plugin 'docker compose'."
-  ok "docker compose disponible"
+  if [ "$DK" = "docker" ]; then
+    ok "Docker $(docker --version | awk '{print $3}' | tr -d ,)"
+    asegurar_acceso_docker
+  else
+    ok "Podman $(podman --version | awk '{print $3}') (rootless)"
+  fi
+  $DK compose version >/dev/null 2>&1 || fallo "Falta 'compose' (Docker: plugin docker compose; Podman: podman-compose)."
+  ok "compose disponible"
 
   # Un contenedor 'minecraft' de una instalación anterior (sin compose) choca con este proyecto.
   if $DK container inspect minecraft >/dev/null 2>&1; then
     local proyecto
-    proyecto=$($DK container inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' minecraft)
+    proyecto=$($DK container inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' minecraft 2>/dev/null || true)
+    [ -n "$proyecto" ] || proyecto=$($DK container inspect -f '{{index .Config.Labels "io.podman.compose.project"}}' minecraft 2>/dev/null || true)
     if [ "$proyecto" != "servidor-minecraft" ]; then
       fallo "Existe un contenedor 'minecraft' de otra instalación. Respalda tus datos y luego ejecuta: docker rm -f minecraft playit"
     fi
@@ -124,6 +142,283 @@ verificar_requisitos() {
   ok "Puerto 25565 disponible"
 }
 
+# ---- Configuración guiada -------------------------------------------------
+# Con pantalla y zenity: una ventana. Sin pantalla (VMs, SSH): preguntas en terminal.
+MC_VERSION_PROBADA="26.1.2"
+DEF_MEM_FIJO="2G"
+DEF_JUG_FIJO="5"
+# Fuentes oficiales de versiones (las variables permiten probar sin red).
+MC_URL_MOJANG="${MC_URL_MOJANG:-https://piston-meta.mojang.com/mc/game/version_manifest_v2.json}"
+MC_URL_FABRIC="${MC_URL_FABRIC:-https://meta.fabricmc.net/v2/versions/game}"
+VERS_RELEASE=""
+VERS_FABRIC=""
+
+usar_zenity() {
+  [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1
+}
+
+# Valor actual de una clave en .env (vacío si no existe).
+valor_actual() {
+  local v
+  v=$(grep -E "^$1=" .env 2>/dev/null | head -n1 | cut -d= -f2- || true)
+  printf '%s' "$v"
+}
+
+valido_memoria()   { [[ "$1" =~ ^[0-9]+[GM]$ ]]; }
+valido_jugadores() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 100 ]; }
+valido_lista()     { [ -z "$1" ] || [[ "$1" =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]]; }
+valido_sn()        { [[ "$1" =~ ^[sSnN]$ ]]; }
+valido_1_2()       { [[ "$1" =~ ^[1-2]$ ]]; }
+valido_1_3()       { [[ "$1" =~ ^[1-3]$ ]]; }
+valido_1_4()       { [[ "$1" =~ ^[1-4]$ ]]; }
+valido_version()   { grep -qx -- "$1" <<<"$VERS_RELEASE"; }
+
+# Nombre y semilla: hasta 40 caracteres y sin los que rompen .env o el compose.
+valido_texto() {
+  [ "${#1}" -le 40 ] || return 1
+  case "$1" in *[\|\"\'\$\\=#]*) return 1 ;; esac
+  return 0
+}
+
+# Lee las versiones publicadas. Sin conexión, solo queda la versión probada.
+cargar_versiones() {
+  VERS_RELEASE=$(curl -fsS --max-time 20 "$MC_URL_MOJANG" 2>/dev/null \
+    | tr -d ' \n' | grep -oP '"id":"\K[^"]+(?=","type":"release")' || true)
+  VERS_FABRIC=$(curl -fsS --max-time 20 "$MC_URL_FABRIC" 2>/dev/null \
+    | tr -d ' \n' | grep -oP '"version":"\K[^"]+(?=","stable":true)' || true)
+  if [ -z "$VERS_RELEASE" ]; then
+    VERS_RELEASE="$MC_VERSION_PROBADA"
+    aviso "No pude leer la lista de versiones. Solo se ofrece la probada ($MC_VERSION_PROBADA)."
+  fi
+}
+
+# Desplegable de versiones: la probada primero; las demás se marcan como sin probar.
+opciones_version() {
+  local v lista="$MC_VERSION_PROBADA (probada)"
+  while read -r v; do
+    if [ -n "$v" ] && [ "$v" != "$MC_VERSION_PROBADA" ]; then
+      lista+="|$v (sin probar)"
+    fi
+  done < <(head -n 15 <<<"$VERS_RELEASE")
+  printf '%s' "$lista"
+}
+
+tipo_desde_texto()       { case "$1" in Vanilla*) echo VANILLA ;; *) echo FABRIC ;; esac; }
+dificultad_desde_texto() { case "$1" in Pac*) echo peaceful ;; F*) echo easy ;; Dif*) echo hard ;; *) echo normal ;; esac; }
+modo_desde_texto()       { case "$1" in Creativo*) echo creative ;; Aventura*) echo adventure ;; *) echo survival ;; esac; }
+dif_desde_numero()       { case "$1" in 1) echo peaceful ;; 2) echo easy ;; 4) echo hard ;; *) echo normal ;; esac; }
+modo_desde_numero()      { case "$1" in 2) echo creative ;; 3) echo adventure ;; *) echo survival ;; esac; }
+
+# Revisa que la versión exista y que Fabric la soporte. Mensaje en CF_ERR.
+validar_version_tipo() { # $1 versión, $2 tipo (FABRIC o VANILLA)
+  if ! grep -qx -- "$1" <<<"$VERS_RELEASE"; then
+    CF_ERR="La versión $1 no está en la lista oficial de Minecraft."
+    return 1
+  fi
+  if [ "$2" = "FABRIC" ] && [ "$1" != "$MC_VERSION_PROBADA" ]; then
+    if [ -z "$VERS_FABRIC" ]; then
+      CF_ERR="Sin conexión a Fabric: por ahora solo puedes usar Fabric con la versión $MC_VERSION_PROBADA."
+      return 1
+    fi
+    if ! grep -qx -- "$1" <<<"$VERS_FABRIC"; then
+      CF_ERR="Fabric todavía no soporta la versión $1. Elige otra o cambia el tipo a Vanilla."
+      return 1
+    fi
+  fi
+  return 0
+}
+
+# Texto de la ventana. Avisa si ya hay un mundo, porque algunos cambios no lo afectan.
+texto_ventana() {
+  local t="Las opciones empiezan en sus valores por defecto."
+  t+=$'\n'"La lista de versiones viene de Mojang y Fabric."
+  t+=$'\n'"Solo ${MC_VERSION_PROBADA} está probada; las demás puedes instalarlas, pero no las hemos probado."
+  t+=$'\n'"Sin lista blanca, cualquiera con la dirección puede entrar."
+  if [ -d data/world ]; then
+    t+=$'\n\n'"Ya existe un mundo: la semilla no lo cambia."
+    t+=$'\n'"Una versión anterior puede impedir el arranque."
+  fi
+  printf '%s' "$t"
+}
+
+pedir_con_zenity() {
+  local salida
+  salida=$(zenity --forms --title="Servidor de Minecraft" --separator="|" \
+    --text="$(texto_ventana)" \
+    --add-combo="Versión de Minecraft" --combo-values="$(opciones_version)" \
+    --add-combo="Tipo de servidor" --combo-values="Fabric (recomendado)|Vanilla" \
+    --add-entry="Nombre del servidor (vacío = $DEF_NOMBRE)" \
+    --add-entry="Semilla del mundo (vacía = aleatoria)" \
+    --add-combo="Dificultad" --combo-values="Pacífico|Fácil|Normal|Difícil" \
+    --add-combo="Modo de juego" --combo-values="Supervivencia|Creativo|Aventura" \
+    --add-entry="Memoria, ej. 2G (por defecto: ${DEF_MEM})" \
+    --add-entry="Jugadores máximos, de 1 a 100 (por defecto: ${DEF_JUG})" \
+    --add-combo="Cuentas sin licencia" --combo-values="Sí, aceptar cuentas sin licencia|No, solo cuentas originales de Minecraft" \
+    --add-entry="Lista blanca: nombres separados por coma (vacío = sin lista)" \
+    --add-password="Clave de Playit (vacía = conservar la actual)") \
+    || fallo "Configuración cancelada. No se instaló nada."
+  IFS='|' read -r CF_VER_TXT CF_TIPO_TXT CF_NOMBRE CF_SEMILLA CF_DIF_TXT CF_MODO_TXT CF_MEM CF_JUG CF_LIC_TXT CF_LISTA CF_CLAVE <<<"$salida" || true
+  case "$CF_LIC_TXT" in
+    Sí*) CF_LIC="s" ;;
+    *)   CF_LIC="n" ;;
+  esac
+}
+
+# Aplica los valores por defecto y valida lo que llegó de la ventana. Mensaje en CF_ERR.
+validar_zenity() {
+  CF_VER="${CF_VER_TXT%% *}"
+  CF_TIPO=$(tipo_desde_texto "$CF_TIPO_TXT")
+  CF_DIF=$(dificultad_desde_texto "$CF_DIF_TXT")
+  CF_MODO=$(modo_desde_texto "$CF_MODO_TXT")
+  CF_NOMBRE="${CF_NOMBRE:-$DEF_NOMBRE}"
+  CF_MEM="${CF_MEM:-$DEF_MEM}"
+  CF_JUG="${CF_JUG:-$DEF_JUG}"
+  CF_LISTA="${CF_LISTA// /}"
+  CF_ERR=""
+  if ! valido_texto "$CF_NOMBRE"; then
+    CF_ERR="El nombre no puede tener más de 40 caracteres ni los signos | \" ' \$ \\ = #."
+  elif ! valido_texto "$CF_SEMILLA"; then
+    CF_ERR="La semilla no puede tener más de 40 caracteres ni los signos | \" ' \$ \\ = #."
+  elif ! valido_memoria "$CF_MEM"; then
+    CF_ERR="La memoria debe ser algo como 2G o 2048M."
+  elif ! valido_jugadores "$CF_JUG"; then
+    CF_ERR="Los jugadores máximos deben ser un número de 1 a 100."
+  elif ! valido_lista "$CF_LISTA"; then
+    CF_ERR="La lista blanca solo admite letras, números, guion bajo y comas."
+  elif [ -z "$CF_CLAVE" ] && ! grep -qE '^PLAYIT_SECRET=.+' .env; then
+    CF_ERR="Falta la clave de Playit. En la primera instalación es obligatoria."
+  fi
+  if [ -z "$CF_ERR" ]; then
+    validar_version_tipo "$CF_VER" "$CF_TIPO" || true
+  fi
+  [ -z "$CF_ERR" ]
+}
+
+# Pregunta en terminal hasta que la respuesta sea válida. Enter = valor entre corchetes.
+pregunta() { # $1 texto, $2 valor por defecto, $3 validador
+  local v
+  while true; do
+    read -r -p "  $1 [$2]: " v || fallo "No hay entrada para continuar."
+    v="${v:-$2}"
+    if "$3" "$v"; then
+      printf '%s' "$v"
+      return 0
+    fi
+    echo "  Valor no válido, intenta de nuevo." >&2
+  done
+}
+
+pedir_en_terminal() {
+  echo "  Responde a cada pregunta. Enter = valor entre corchetes."
+  if [ -d data/world ]; then
+    aviso "Ya existe un mundo: la semilla no lo cambia, y una versión anterior puede impedir el arranque."
+  fi
+  echo "  Versiones (las 15 más recientes; también puedes escribir otra oficial): $(head -n 15 <<<"$VERS_RELEASE" | tr '\n' ' ')"
+  CF_TIPO=$(pregunta "Tipo de servidor: 1 Fabric (recomendado), 2 Vanilla" "1" valido_1_2)
+  if [ "$CF_TIPO" = "2" ]; then CF_TIPO=VANILLA; else CF_TIPO=FABRIC; fi
+  while true; do
+    CF_VER=$(pregunta "Versión de Minecraft" "$MC_VERSION_PROBADA" valido_version)
+    if validar_version_tipo "$CF_VER" "$CF_TIPO"; then break; fi
+    echo "  $CF_ERR" >&2
+  done
+  CF_NOMBRE=$(pregunta "Nombre del servidor" "$DEF_NOMBRE" valido_texto)
+  CF_SEMILLA=$(pregunta "Semilla del mundo (Enter = aleatoria)" "" valido_texto)
+  CF_DIF=$(dif_desde_numero "$(pregunta "Dificultad: 1 pacífico, 2 fácil, 3 normal, 4 difícil" "3" valido_1_4)")
+  CF_MODO=$(modo_desde_numero "$(pregunta "Modo de juego: 1 supervivencia, 2 creativo, 3 aventura" "1" valido_1_3)")
+  CF_MEM=$(pregunta "Memoria para Minecraft, ej. 2G" "$DEF_MEM" valido_memoria)
+  CF_JUG=$(pregunta "Jugadores máximos (1 a 100)" "$DEF_JUG" valido_jugadores)
+  CF_LIC=$(pregunta "¿Permitir cuentas sin licencia? s = sí, n = no" "s" valido_sn)
+  CF_LIC="${CF_LIC,,}"
+  CF_LISTA=$(pregunta "Lista blanca: nombres separados por coma (vacío = sin lista)" "" valido_lista)
+  CF_LISTA="${CF_LISTA// /}"
+  while true; do
+    read -r -s -p "  Clave de Playit (no se mostrará; vacía = conservar la actual): " CF_CLAVE || fallo "No hay entrada para continuar."
+    echo
+    if [ -n "$CF_CLAVE" ] || grep -qE '^PLAYIT_SECRET=.+' .env; then
+      break
+    fi
+    echo "  Falta la clave de Playit. En la primera instalación es obligatoria." >&2
+  done
+}
+
+# Cambia (o agrega) CLAVE=VALOR en .env. El valor viaja por el entorno, no por el texto del script.
+poner_valor() {
+  CLAVE="$1" VALOR="$2" awk 'BEGIN{FS=OFS="="; hecho=0}
+    $1==ENVIRON["CLAVE"] {$0=ENVIRON["CLAVE"] "=" ENVIRON["VALOR"]; hecho=1}
+    {print}
+    END{if(!hecho) print ENVIRON["CLAVE"] "=" ENVIRON["VALOR"]}' .env > .env.tmp
+  mv .env.tmp .env
+  chmod 600 .env
+}
+
+configurar_servidor() {
+  DEF_MEM=$(valor_actual MC_MEMORY)
+  DEF_MEM="${DEF_MEM:-$DEF_MEM_FIJO}"
+  DEF_JUG=$(valor_actual MC_MAX_PLAYERS)
+  DEF_JUG="${DEF_JUG:-$DEF_JUG_FIJO}"
+  DEF_NOMBRE=$(valor_actual MC_NAME)
+  DEF_NOMBRE="${DEF_NOMBRE:-Servidor de Minecraft}"
+
+  cargar_versiones
+
+  if usar_zenity; then
+    while true; do
+      pedir_con_zenity
+      validar_zenity && break
+      zenity --error --title="Revisa los datos" --text="$CF_ERR" >/dev/null 2>&1 || true
+    done
+  else
+    pedir_en_terminal
+  fi
+
+  if [ "$CF_LIC" = "s" ] && [ -z "$CF_LISTA" ]; then
+    aviso "Cuentas sin licencia permitidas y sin lista blanca: cualquiera con la dirección puede entrar."
+  fi
+
+  poner_valor MC_VERSION "$CF_VER"
+  poner_valor MC_TYPE "$CF_TIPO"
+  poner_valor MC_NAME "$CF_NOMBRE"
+  poner_valor MC_SEED "$CF_SEMILLA"
+  poner_valor MC_DIFFICULTY "$CF_DIF"
+  poner_valor MC_MODE "$CF_MODO"
+  poner_valor MC_MEMORY "$CF_MEM"
+  poner_valor MC_MAX_PLAYERS "$CF_JUG"
+  if [ "$CF_LIC" = "s" ]; then
+    poner_valor MC_ONLINE_MODE FALSE
+  else
+    poner_valor MC_ONLINE_MODE TRUE
+  fi
+  if [ -n "$CF_LISTA" ]; then
+    poner_valor MC_ENFORCE_WHITELIST TRUE
+    poner_valor MC_WHITELIST "$CF_LISTA"
+  else
+    poner_valor MC_ENFORCE_WHITELIST FALSE
+    poner_valor MC_WHITELIST ""
+  fi
+  if [ -n "$CF_CLAVE" ]; then
+    guardar_clave "$CF_CLAVE" || fallo "La clave no se pudo guardar."
+  elif ! grep -qE '^PLAYIT_SECRET=.+' .env; then
+    fallo "Falta la clave de Playit."
+  fi
+  unset CF_CLAVE CF_LIC_TXT
+  ok "Configuración guardada en .env (solo en este equipo)"
+}
+
+# Pide solo la clave de Playit (opción --clave).
+pedir_solo_clave() {
+  local clave
+  if usar_zenity; then
+    clave=$(zenity --password --title="Clave de Playit" --text="Pega la secret key del agente Docker de playit.gg") \
+      || fallo "Cancelado. La clave no cambió."
+  else
+    read -r -s -p "Pega la secret key de Playit (no se mostrará): " clave || fallo "No hay entrada para continuar."
+    echo
+  fi
+  guardar_clave "$clave" || fallo "La clave está vacía."
+  unset clave
+  ok "Clave guardada en .env (solo en este equipo)"
+}
+
 preparar_env() {
   local check="$1"
   if [ ! -f .env ]; then
@@ -131,16 +426,20 @@ preparar_env() {
     chmod 600 .env
     ok "Creado .env desde .env.example"
   fi
-  if [ "$PEDIR_CLAVE" -eq 0 ] && grep -qE '^PLAYIT_SECRET=.+' .env; then
-    ok "Clave de Playit presente en .env (para cambiarla: --clave)"
+  if [ "$check" -eq 1 ]; then
+    grep -qE '^PLAYIT_SECRET=.+' .env || fallo "Falta PLAYIT_SECRET en .env"
+    ok "Configuración presente en .env"
     return
   fi
-  [ "$check" -eq 1 ] && fallo "Falta PLAYIT_SECRET en .env"
-  local clave
-  read -r -s -p "Pega la secret key de Playit (no se mostrará): " clave; echo
-  guardar_clave "$clave" || fallo "La clave está vacía."
-  unset clave
-  ok "Clave guardada en .env (solo en este equipo)"
+  if [ "$PEDIR_CLAVE" -eq 1 ]; then
+    pedir_solo_clave
+    return
+  fi
+  if [ "$PEDIR_CONFIG" -eq 1 ] || ! grep -qE '^PLAYIT_SECRET=.+' .env; then
+    configurar_servidor
+    return
+  fi
+  ok "Configuración presente en .env (para cambiarla: --configurar; para la clave: --clave)"
 }
 
 # Espera hasta $2 segundos a que el contenedor $1 esté 'healthy'.
@@ -154,11 +453,23 @@ esperar_salud() {
   return 1
 }
 
+# Hora del último arranque del contenedor $1, en formato que entiende 'logs --since'.
+inicio_contenedor() {
+  if [ "$DK" = "podman" ]; then
+    $DK inspect --format '{{.State.StartedAt.Format "2006-01-02T15:04:05.999999999Z07:00"}}' "$1" 2>/dev/null || true
+  else
+    $DK inspect --format '{{.State.StartedAt}}' "$1" 2>/dev/null || true
+  fi
+}
+
 # Espera hasta $3 segundos a que aparezca el texto $2 en los logs del contenedor $1.
+# Solo cuenta lo escrito desde $4 (arranque actual): así un "Done" de una ejecución
+# anterior no hace pasar la comprobación.
 esperar_log() {
-  local c="$1" texto="$2" limite="$3" transcurrido=0 logs
+  local c="$1" texto="$2" limite="$3" desde="${4:-}" transcurrido=0 logs
+  [ -n "$desde" ] || desde="1970-01-01T00:00:00Z"
   while [ "$transcurrido" -lt "$limite" ]; do
-    logs=$($DK logs "$c" 2>&1 || true)
+    logs=$($DK logs --since "$desde" "$c" 2>&1 || true)
     grep -q "$texto" <<<"$logs" && return 0
     sleep 5; transcurrido=$((transcurrido + 5))
   done
@@ -172,7 +483,8 @@ main() {
     case "$arg" in
       --check) check=1 ;;
       --clave) PEDIR_CLAVE=1 ;;
-      *) fallo "Opción desconocida: $arg (usa --check o --clave)" ;;
+      --configurar) PEDIR_CONFIG=1 ;;
+      *) fallo "Opción desconocida: $arg (usa --check, --clave o --configurar)" ;;
     esac
   done
 
@@ -183,7 +495,7 @@ main() {
   preparar_env "$check"
 
   echo "== 3/5 Validación del proyecto =="
-  $DK compose config -q && ok "docker-compose.yml válido"
+  $DK compose config >/dev/null && ok "Configuración de compose válida"
   mkdir -p data backups && ok "Carpetas data/ y backups/ listas"
   if [ "$check" -eq 1 ]; then
     ok "Preflight correcto. Ejecuta sin --check para instalar."
@@ -195,13 +507,20 @@ main() {
   reintentar 3 $DK compose pull || fallo "No se pudieron descargar las imágenes. Revisa la conexión y vuelve a ejecutar el instalador."
   reintentar 2 $DK compose up -d || fallo "No se pudieron arrancar los contenedores. Revisa: $DK compose logs --tail 50"
 
+  INICIO_MC=$(inicio_contenedor minecraft)
   echo "== 5/5 Comprobación =="
   echo "  Esperando a que Minecraft termine de arrancar (el primer inicio tarda varios minutos)..."
-  esperar_salud minecraft 900 || fallo "minecraft no llegó a 'healthy' en 15 minutos. Revisa: $DK compose logs --tail 50 minecraft"
-  ok "Minecraft está sano"
+  if [ "$DK" = "podman" ]; then
+    # Podman no expone el estado 'healthy' de estas imágenes; el servidor avisa al quedar listo.
+    esperar_log minecraft "Done (" 900 "$INICIO_MC" || fallo "minecraft no terminó de arrancar en 15 minutos. Revisa: $DK compose logs --tail 50 minecraft"
+  else
+    esperar_salud minecraft 900 || fallo "minecraft no llegó a 'healthy' en 15 minutos. Revisa: $DK compose logs --tail 50 minecraft"
+  fi
+  ok "Minecraft terminó de arrancar"
 
   local tunel_ok=0
-  if esperar_log playit "playit connected" 120; then
+  INICIO_PLAYIT=$(inicio_contenedor playit)
+  if esperar_log playit "playit connected" 120 "$INICIO_PLAYIT"; then
     tunel_ok=1
     ok "Túnel de Playit conectado"
   else

@@ -3,14 +3,18 @@ name: servidor-minecraft
 services:
   minecraft:
     # Imagen fijada por digest: es la versión probada. Actualizar solo a propósito.
-    image: itzg/minecraft-server@sha256:5090768ce0331ecaefaf3cf7c1d5ea5a637ba599b14efc4fd1bf28791b5bf6fd
+    image: docker.io/itzg/minecraft-server@sha256:5090768ce0331ecaefaf3cf7c1d5ea5a637ba599b14efc4fd1bf28791b5bf6fd
     container_name: minecraft
     restart: unless-stopped
     stdin_open: true
     tty: true
     environment:
       EULA: "TRUE"
-      TYPE: "FABRIC"
+      TYPE: "${MC_TYPE:-FABRIC}"
+      MOTD: "${MC_NAME:-Servidor de Minecraft}"
+      SEED: "${MC_SEED:-}"
+      DIFFICULTY: "${MC_DIFFICULTY:-normal}"
+      MODE: "${MC_MODE:-survival}"
       VERSION: "${MC_VERSION:-26.1.2}"
       FABRIC_LOADER_VERSION: "${MC_LOADER:-0.20.1}"
       MEMORY: "${MC_MEMORY:-2G}"

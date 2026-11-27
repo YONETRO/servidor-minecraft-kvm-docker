@@ -1,0 +1,6 @@
+# Solo para Podman rootless (Bazzite). Docker no admite esta opción.
+# Tu usuario de Linux se mapea al uid 1000 del contenedor: ./data queda con tu usuario,
+# y backup.sh y tú podrán leer y borrar el mundo sin sudo.
+services:
+  minecraft:
+    userns_mode: "keep-id:uid=1000,gid=1000"
