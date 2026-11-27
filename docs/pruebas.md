@@ -40,3 +40,25 @@ y su archivo no forma parte del repositorio porque contiene datos personales.
 - Prueba de `scripts/backup.sh` con el servidor en marcha.
 - Prueba del instalador de Windows desde cero en otra PC.
 - Registro de la fecha y la versión de cada prueba reportada.
+
+## Verificado con el instalador de Linux (27-nov-2026, commit ecefbe2)
+
+Pruebas de extremo a extremo, con clave de Playit falsa. Playit rechazar la
+clave falsa es el resultado esperado; la prueba con clave real sigue pendiente.
+
+- **Ubuntu 26.04.1 LTS** (VM `srv-prueba-iso`), instalador reejecutado con el
+  código nuevo: Minecraft `healthy`, Playit rechazó la clave falsa como se espera.
+- **Fedora 45 Cloud** (VM `fedora-test`, desde cero, SELinux en **Enforcing**):
+  - `install.sh` instaló `git` con `dnf`.
+  - Docker 29.10.1 instalado con get.docker.com, sin usar el respaldo de Fedora.
+  - Minecraft `healthy` con el volumen `./data:/data:z`.
+  - Observado: el volumen recibe la opción `z`, pero los archivos del mundo
+    conservan la etiqueta `user_home_t`. El servidor funciona con la política
+    por defecto; no está confirmado en otras configuraciones de SELinux.
+
+## Sin probar todavía
+
+- Debian, Arch y openSUSE (el código los soporta, pero no se han ejecutado).
+- Bazzite y Silverblue: no tienen Docker; el instalador lo indica al inicio.
+- Clave real de Playit en las VMs Linux.
+- Reinicio de la VM y arranque automático de los contenedores.

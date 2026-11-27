@@ -17,7 +17,7 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 
 ## Requisitos
 
-- **Linux:** Ubuntu/Debian/Fedora con `curl`. El script instala Docker.
+- **Linux:** Ubuntu 26.04 y Fedora 45 probados desde cero. Debian y Arch tienen soporte incluido, pero aún no se han probado. Bazzite y Silverblue no son compatibles todavía, porque no tienen Docker. El script instala Docker y `git` cuando faltan.
 - **Windows:** Windows 10 (versión 19041 o más nueva) o Windows 11, con la virtualización activada en la BIOS. El instalador prepara WSL2 y Ubuntu solo.
 - Cuenta gratuita en [playit.gg](https://playit.gg).
 - Mínimo recomendado: 4 GB de RAM libres y un disco SSD.
