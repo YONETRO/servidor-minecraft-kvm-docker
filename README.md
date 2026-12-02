@@ -12,7 +12,7 @@ Servidor de Minecraft Java accesible desde internet **sin abrir puertos en el ro
 | `install.sh` y `scripts/instalar-linux.sh` | Probado en una VM Ubuntu 26.04 limpia (con clave de prueba). **Falta probar con una clave real de Playit** |
 | Instalador de Windows con WSL2 y Ubuntu (`scripts/instalar-windows.ps1`) | Probado en una PC Windows 10 Pro con instalación completa. **Falta probar desde cero en otra PC** |
 | Accesos directos Encender / Apagar / Estado (Windows) | Probados: encender y apagar |
-| `scripts/backup.sh` | Sintaxis validada. Pendiente de prueba |
+| `scripts/backup.sh` | Probado con el servidor apagado, con Docker y Podman. **Pendiente con el servidor encendido** |
 | `tarea.sh` (acceso restringido por SSH) | **Probado** |
 
 ## Requisitos
@@ -63,6 +63,22 @@ Todo se cambia en `.env` (ver `.env.example`):
 | `MC_ENFORCE_WHITELIST` / `MC_WHITELIST` | `FALSE` / vacío | Lista blanca de nombres separados por coma. |
 
 Después de cambiar `.env`, aplica los cambios con `docker compose up -d`.
+
+## Panel del servidor (Linux)
+
+Abra **Servidor de Minecraft** desde el menú de aplicaciones:
+
+| Opción | Qué hace |
+|---|---|
+| Encender / Apagar / Estado | Arranca, detiene o revisa el servidor y el túnel |
+| Jugadores | Muestra quién está conectado |
+| Respaldar | Guarda una copia del mundo en `backups/` |
+| Cambiar versión | Sube a una versión más nueva. Hace un respaldo antes. No permite bajar de versión (un mundo nuevo no abre en una anterior). Los jugadores deben cambiar la versión en su perfil |
+| Configurar | Nombre, dificultad, modo y jugadores máximos. El mundo se conserva |
+| Registro | Últimas líneas del servidor |
+| Correo | Abre el correo de alertas del servidor de la VM |
+
+Si el servidor está apagado, los cambios de versión y configuración se aplican la próxima vez que lo encienda.
 
 ## Operación diaria
 

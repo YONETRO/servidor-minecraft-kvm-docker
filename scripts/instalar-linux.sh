@@ -334,10 +334,9 @@ pedir_con_zenity() {
     --add-entry="Memoria, ej. 2G (por defecto: ${DEF_MEM})" \
     --add-entry="Jugadores máximos, de 1 a 100 (por defecto: ${DEF_JUG})" \
     --add-combo="Cuentas sin licencia" --combo-values="Sí, aceptar cuentas sin licencia|No, solo cuentas originales de Minecraft" \
-    --add-entry="Lista blanca: nombres separados por coma (vacío = sin lista)" \
-    --add-password="Clave de Playit (vacía = conservar la actual)") \
+    --add-entry="Lista blanca: nombres separados por coma (vacío = sin lista)") \
     || fallo "Configuración cancelada. No se instaló nada."
-  IFS='|' read -r CF_VER_TXT CF_TIPO_TXT CF_NOMBRE CF_SEMILLA CF_DIF_TXT CF_MODO_TXT CF_MEM CF_JUG CF_LIC_TXT CF_LISTA CF_CLAVE <<<"$salida" || true
+  IFS='|' read -r CF_VER_TXT CF_TIPO_TXT CF_NOMBRE CF_SEMILLA CF_DIF_TXT CF_MODO_TXT CF_MEM CF_JUG CF_LIC_TXT CF_LISTA <<<"$salida" || true
   case "$CF_LIC_TXT" in
     Sí*) CF_LIC="s" ;;
     *)   CF_LIC="n" ;;
@@ -365,8 +364,6 @@ validar_zenity() {
     CF_ERR="Los jugadores máximos deben ser un número de 1 a 100."
   elif ! valido_lista "$CF_LISTA"; then
     CF_ERR="La lista blanca solo admite letras, números, guion bajo y comas."
-  elif [ -z "$CF_CLAVE" ] && ! grep -qE '^PLAYIT_SECRET=.+' .env; then
-    CF_ERR="Falta la clave de Playit. En la primera instalación es obligatoria."
   fi
   if [ -z "$CF_ERR" ]; then
     validar_version_tipo "$CF_VER" "$CF_TIPO" || true
@@ -431,6 +428,21 @@ poner_valor() {
   chmod 600 .env
 }
 
+# Ventana aparte para la clave de Playit: no se pierde lo demás si está vacía.
+pedir_clave_zenity() {
+  local clave
+  while true; do
+    clave=$(zenity --password --title="Clave de Playit" \
+      --text="Pegue la secret key del agente Docker de playit.gg (no se mostrará).") || return 1
+    if [ -n "$clave" ] && guardar_clave "$clave"; then
+      unset clave
+      return 0
+    fi
+    zenity --error --title="Clave de Playit" \
+      --text="La clave está vacía. Cópiela de nuevo desde playit.gg." >/dev/null 2>&1 || true
+  done
+}
+
 configurar_servidor() {
   DEF_MEM=$(valor_actual MC_MEMORY)
   DEF_MEM="${DEF_MEM:-$DEF_MEM_FIJO}"
@@ -475,10 +487,14 @@ configurar_servidor() {
     poner_valor MC_ENFORCE_WHITELIST FALSE
     poner_valor MC_WHITELIST ""
   fi
-  if [ -n "$CF_CLAVE" ]; then
+  if [ -n "${CF_CLAVE:-}" ]; then
     guardar_clave "$CF_CLAVE" || fallo "La clave no se pudo guardar."
   elif ! grep -qE '^PLAYIT_SECRET=.+' .env; then
-    fallo "Falta la clave de Playit."
+    if usar_zenity; then
+      pedir_clave_zenity || fallo "Falta la clave de Playit. Ejecute el instalador de nuevo para pegarla."
+    else
+      fallo "Falta la clave de Playit."
+    fi
   fi
   unset CF_CLAVE CF_LIC_TXT
   ok "Configuración guardada en .env (solo en este equipo)"
